@@ -1,0 +1,12 @@
+{
+  "name": "eastmoney-har-import",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "import:etf": "node --experimental-strip-types parse-etf-from-har.ts",
+    "import:nav": "node --experimental-strip-types parse-fund-history-from-har.ts"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

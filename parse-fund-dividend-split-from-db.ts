@@ -72,8 +72,8 @@ type DistributionPageResult = {
 };
 
 const DEFAULT_SOURCE = "eastmoney";
-const DEFAULT_DELAY_MIN_MS = 5000;
-const DEFAULT_DELAY_MAX_MS = 15000;
+const DEFAULT_DELAY_MIN_MS = 1000;
+const DEFAULT_DELAY_MAX_MS = 10000;
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
@@ -106,6 +106,7 @@ async function main(): Promise<void> {
     for (let index = 0; index < funds.length; index += 1) {
       const fund = funds[index];
       const progressPrefix = `[${index + 1}/${funds.length}] ${fund.fundCode}`;
+      const shouldWaitBeforeNextRequest = index < funds.length - 1;
 
       try {
         process.stderr.write(`${progressPrefix} fetching fhsp page\n`);
@@ -127,12 +128,12 @@ async function main(): Promise<void> {
         const message = error instanceof Error ? error.message : String(error);
         failures.push({ fundCode: fund.fundCode, message });
         process.stderr.write(`${progressPrefix} failed: ${message}\n`);
-      }
-
-      if (index < funds.length - 1) {
-        const delayMs = randomDelay(DEFAULT_DELAY_MIN_MS, DEFAULT_DELAY_MAX_MS);
-        process.stderr.write(`${progressPrefix} waiting ${delayMs}ms before next request\n`);
-        await delay(delayMs);
+      } finally {
+        if (shouldWaitBeforeNextRequest) {
+          const delayMs = randomDelay(DEFAULT_DELAY_MIN_MS, DEFAULT_DELAY_MAX_MS);
+          process.stderr.write(`${progressPrefix} waiting ${delayMs}ms before next request\n`);
+          await delay(delayMs);
+        }
       }
     }
   } finally {

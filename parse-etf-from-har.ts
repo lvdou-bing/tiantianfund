@@ -65,6 +65,7 @@ type CliOptions = {
   connectionString: string | null;
   fetchLive: boolean;
   fundOnly: boolean;
+  writeNavHistory: boolean;
 };
 
 const DEFAULT_ETF_HAR_PATH = "jijinliebiao.har";
@@ -77,7 +78,7 @@ async function runEtfImport(): Promise<void> {
   const result = parseEtfHtml(source.html, source.sourceUrl);
 
   if (options.writeDb) {
-    await writeEtfListToDb(result, options.connectionString, options.fundOnly);
+    await writeEtfListToDb(result, options.connectionString, options.fundOnly, options.writeNavHistory);
     process.stdout.write(`${JSON.stringify({
       sourceUrl: result.sourceUrl,
       currentDate: result.currentDate,
@@ -85,6 +86,7 @@ async function runEtfImport(): Promise<void> {
       fundCount: result.fundCount,
       persisted: true,
       fundOnly: options.fundOnly,
+      writeNavHistory: options.writeNavHistory,
     }, null, 2)}\n`);
     return;
   }
@@ -98,6 +100,7 @@ function parseEtfCliOptions(argv: string[]): CliOptions {
   let connectionString: string | null = process.env.DATABASE_URL ?? null;
   let fetchLive = false;
   let fundOnly = false;
+  let writeNavHistory = false;
 
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
@@ -134,6 +137,11 @@ function parseEtfCliOptions(argv: string[]): CliOptions {
       continue;
     }
 
+    if (argument === "--write-nav-history") {
+      writeNavHistory = true;
+      continue;
+    }
+
     if (argument.startsWith("--")) {
       throw new Error(`Unknown option: ${argument}`);
     }
@@ -151,6 +159,7 @@ function parseEtfCliOptions(argv: string[]): CliOptions {
     connectionString,
     fetchLive,
     fundOnly,
+    writeNavHistory,
   };
 }
 
@@ -339,7 +348,12 @@ function matchRequired(input: string, pattern: RegExp, label: string): string {
   return match[1];
 }
 
-async function writeEtfListToDb(result: EtfParseResult, connectionString: string | null, fundOnly: boolean): Promise<void> {
+async function writeEtfListToDb(
+  result: EtfParseResult,
+  connectionString: string | null,
+  fundOnly: boolean,
+  writeNavHistory: boolean,
+): Promise<void> {
   if (!connectionString) {
     throw new Error("Missing PostgreSQL connection string.");
   }
@@ -353,6 +367,11 @@ async function writeEtfListToDb(result: EtfParseResult, connectionString: string
 
     for (const fund of result.funds) {
       const fundId = await upsertEtfFund(client, fund.code, fund.name, "ETF");
+      const growthRatePct = parsePercent(fund.growthRate);
+
+      if (writeNavHistory) {
+        await upsertNavHistoryFromEtfList(client, fundId, result.currentDate, fund, growthRatePct, result.sourceUrl);
+      }
 
       if (fundOnly) {
         continue;
@@ -402,7 +421,7 @@ async function writeEtfListToDb(result: EtfParseResult, connectionString: string
           fund.previousUnitNav,
           fund.previousAccumulatedNav,
           fund.growthValue,
-          parsePercent(fund.growthRate),
+          growthRatePct,
           fund.marketPrice,
           parsePercent(fund.discountRate),
           result.sourceUrl,
@@ -438,6 +457,51 @@ async function upsertEtfFund(client: PgClient, fundCode: string, fundName: strin
   );
 
   return result.rows[0].id;
+}
+
+async function upsertNavHistoryFromEtfList(
+  client: PgClient,
+  fundId: number,
+  navDate: string,
+  fund: EtfFund,
+  dailyReturnPct: number | null,
+  sourceUrl: string,
+): Promise<void> {
+  if (fund.unitNav === null && fund.accumulatedNav === null && dailyReturnPct === null) {
+    return;
+  }
+
+  await client.query(
+    `insert into fund_nav_history (
+      fund_id,
+      nav_date,
+      unit_nav,
+      accumulated_nav,
+      daily_return_pct,
+      dividend_per_share,
+      source,
+      source_url,
+      source_updated_at,
+      updated_at
+    ) values (
+      $1, $2, $3, $4, $5, null, 'eastmoney', $6, null, now()
+    )
+    on conflict (fund_id, nav_date, source)
+    do update set
+      unit_nav = excluded.unit_nav,
+      accumulated_nav = excluded.accumulated_nav,
+      daily_return_pct = excluded.daily_return_pct,
+      source_url = excluded.source_url,
+      updated_at = now()`,
+    [
+      fundId,
+      navDate,
+      fund.unitNav,
+      fund.accumulatedNav,
+      dailyReturnPct,
+      sourceUrl,
+    ],
+  );
 }
 
 function parsePercent(value: string): number | null {

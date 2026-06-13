@@ -52,6 +52,35 @@ create table if not exists fund_list_snapshot (
     constraint ck_fund_list_accumulated_nav_nonnegative check (accumulated_nav is null or accumulated_nav >= 0)
 );
 
+create table if not exists fund_distribution_record (
+    id                      bigserial primary key,
+    fund_id                 bigint not null references fund(id) on delete cascade,
+    event_type              varchar(16) not null,
+    year_label              text not null,
+    record_date             date not null,
+    ex_date                 date,
+    pay_date                date,
+    raw_value_text          text not null,
+    split_type_text         text,
+    cash_dividend_per_share numeric(18, 6),
+    split_ratio_text        text,
+    split_ratio_from        numeric(18, 6),
+    split_ratio_to          numeric(18, 6),
+    source                  varchar(32) not null default 'eastmoney',
+    source_url              text not null,
+    created_at              timestamptz not null default now(),
+    updated_at              timestamptz not null default now(),
+    constraint uq_fund_distribution_record unique (fund_id, event_type, record_date, source),
+    constraint ck_fund_distribution_event_type check (event_type in ('dividend', 'split')),
+    constraint ck_fund_distribution_cash_nonnegative check (cash_dividend_per_share is null or cash_dividend_per_share >= 0),
+    constraint ck_fund_distribution_split_positive check (
+        split_ratio_from is null or split_ratio_from > 0
+    ),
+    constraint ck_fund_distribution_split_to_positive check (
+        split_ratio_to is null or split_ratio_to > 0
+    )
+);
+
 create index if not exists idx_fund_nav_history_fund_date
     on fund_nav_history (fund_id, nav_date desc);
 
@@ -63,5 +92,14 @@ create index if not exists idx_fund_list_snapshot_fund_date
 
 create index if not exists idx_fund_list_snapshot_date
     on fund_list_snapshot (snapshot_date);
+
+create index if not exists idx_fund_distribution_record_fund_date
+    on fund_distribution_record (fund_id, record_date desc);
+
+create index if not exists idx_fund_distribution_record_date
+    on fund_distribution_record (record_date);
+
+create index if not exists idx_fund_distribution_record_type
+    on fund_distribution_record (event_type);
 
 commit;
